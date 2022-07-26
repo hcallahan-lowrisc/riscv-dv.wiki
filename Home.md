@@ -3,6 +3,7 @@ My own notes/thoughts about what is going on in riscv-dv.
 
 ***
 ## Run-time Configuration Options
+(Adapted from [here](https://htmlpreview.github.io/?https://github.com/google/riscv-dv/blob/master/docs/build/singlehtml/index.html#document-configuration))
 
 Option | Default | Description
 --- | --- | ---
