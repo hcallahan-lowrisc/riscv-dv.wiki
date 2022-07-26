@@ -47,7 +47,7 @@ Option | Default | Description
 
 ## Class Reference / General Program Flow ##
 
-As part of building the testbench, we pass the 'riscv_dv_extension' directory as a +incdir, which allows the code in that directory to be `\`include`-ed into the build. This is how the riscv_core_settings.sv file is ingested, as it is included within 'riscv_instr_pkg.sv'. All of the variables within that file then become available to any module which imports the pkg.
+As part of building the testbench, we pass the 'riscv_dv_extension' directory as a +incdir, which allows the code in that directory to be `include`-ed into the build. This is how the riscv_core_settings.sv file is ingested, as it is included within 'riscv_instr_pkg.sv'. All of the variables within that file then become available to any module which imports the pkg.
 This mechanism is how the following attributes are set...
   * XLEN, NUM_GPR, NUM_HARTS,
   * SATP_MODE(=BARE), supported_privileged_mode[],
@@ -58,7 +58,8 @@ This mechanism is how the following attributes are set...
   * implemented_csr[], custom_csr[],
   * implemented_interrupt[], implemented_exception[]
 
-```bash title="Building the RIG"
+### Building the RIG
+```bash
 xrun
     -64bit
     -access +rwc
@@ -76,7 +77,8 @@ xrun
 
 After building the testbench, we invoke the Random Instruction Generator (RIG) with out simulator of choice.
 Eg.
-``` bash title="Running the RIG"
+### Running the RIG
+``` bash
 xrun
     -R
     -xmlibdirpath /home/harry/projects/ibex/dv/uvm/core_ibex/out/build/instr_gen
@@ -104,24 +106,27 @@ xrun
     +randomize_csr=1
     +enable_debug_single_step=1
 ```
-The `+UVM_TESTNAME` selects between different testnames in the test/ directory, of which the use choices are...
-  * riscv_instr_base_test #
+The `+UVM_TESTNAME` selects between different testnames in the test/ directory, of which the useful choices are...
+  * riscv_instr_base_test
   * riscv_rand_instr_test
 
 These tests are the entry-point into the RIG, and call the following build_phase() and run_phase() in the base_test.
 
-```verilog title="riscv_instr_base_test::build_phase()"
+### riscv_instr_base_test::build_phase()
+```verilog
+// google_riscv-dv/test/riscv_instr_base_test.sv
 ...
 cfg = riscv_instr_gen_config::type_id::create("cfg");
 `uvm_info(`gfn, "Create configuration instance...done", UVM_LOW)
 ...
-end
 ```
-This build_phase() constructs a riscv_instr_gen_config object *cfg*, which contain **most** (but not all) of the configuration knobs and parameters that drive and constrain the RIG. Upon creation (`create("cfg")` above), the uvm_cmdline_processor is used to pick up all the user +plusargs and then populate the class variables.
-As well as the configuration knobs, the *riscv_instr_gen_config* object also contains rand fields which are populated with constraints based upon the plusarg-set variables. When `randomize_cfg()` is called in *run_phase()* below,
-// google_riscv-dv/src/riscv_instr_gen_config.sv
 
-```verilog title="riscv_instr_base_test::run_phase()"
+This build_phase() constructs a riscv_instr_gen_config object *cfg*, which contain **most** (but not all) of the configuration knobs and parameters that drive and constrain the RIG. Upon creation (`create("cfg")` above), the uvm_cmdline_processor is used to pick up all the user +plusargs and then populate the class variables.
+As well as the configuration knobs, the *riscv_instr_gen_config* object also contains rand fields which are populated with constraints based upon the plusarg-set variables. When `randomize_cfg()` is called in *run_phase()* below, we randomize the entire object to take a set of values, constrained to our +plusarg and riscv_core_setting.sv requirements.
+
+### riscv_instr_base_test::run_phase()
+```verilog
+// google_riscv-dv/test/riscv_instr_base_test.sv
 for(int i = 0; i < cfg.num_of_tests; i++) begin
   string test_name;
   randomize_cfg();
@@ -136,5 +141,116 @@ for(int i = 0; i < cfg.num_of_tests; i++) begin
   asm_gen.gen_test_file(test_name);
 end
 ```
-This run_phase() takes the
+This run_phase() takes the *cfg* object, and uses it to do a few things.
+  * First, the function `riscv_instr::create_instr_list(cfg)` is called, which takes a list of all the RISCV instructions the generator knows about, and filters out all of those which don't meet the `cfg` specified. It then creates lists of the valid instructions `riscv_instr::instr_category, riscv_instr::instr_group, riscv_instr::instr_names`. 
+  * We then create an `asm_gen` object, which represents the assembly of the random instructions we're about to generate. We call the method `get_directed_instr_stream()` followed by `apply_directoed_instr()`, which populates the list of instructions we can randomly choose from with some further-constrained directed streams of instructions.
+  * Finally we call `asm_gen.gen_program()`, which actually does what it says, now that we are setup.
+
+
+
+``` verilog
 // google_riscv-dv/src/riscv_asm_program_gen.sv
+instr_stream.delete();
+// Generate program header
+gen_program_header();
+for (int hart = 0; hart < cfg.num_of_harts; hart++) begin
+  string sub_program_name[$];
+  instr_stream.push_back($sformatf("h%0d_start:", hart));
+  if (!cfg.bare_program_mode) begin
+    setup_misa();
+    // Create all page tables
+    create_page_table(hart);
+    // Setup privileged mode registers and enter target privileged mode
+    pre_enter_privileged_mode(hart);
+  end
+  // Init section
+  gen_init_section(hart);
+  // If PMP is supported, we want to generate the associated trap handlers and the test_done
+  // section at the start of the program so we can allow access through the pmpcfg0 CSR
+  if (riscv_instr_pkg::support_pmp && !cfg.bare_program_mode) begin
+    gen_trap_handlers(hart);
+    // Ecall handler
+    gen_ecall_handler(hart);
+    // Instruction fault handler
+    gen_instr_fault_handler(hart);
+    // Load fault handler
+    gen_load_fault_handler(hart);
+    // Store fault handler
+    gen_store_fault_handler(hart);
+    if (hart == 0) begin
+      gen_test_done();
+    end
+  end
+  // Generate sub program
+  gen_sub_program(hart, sub_program[hart], sub_program_name, cfg.num_of_sub_program);
+  // Generate main program
+  main_program[hart] = riscv_instr_sequence::type_id::create(get_label("main", hart));
+  main_program[hart].instr_cnt = cfg.main_program_instr_cnt;
+  main_program[hart].is_debug_program = 0;
+  main_program[hart].label_name = main_program[hart].get_name();
+  generate_directed_instr_stream(.hart(hart),
+                                 .label(main_program[hart].label_name),
+                                 .original_instr_cnt(main_program[hart].instr_cnt),
+                                 .min_insert_cnt(1),
+                                 .instr_stream(main_program[hart].directed_instr));
+  main_program[hart].cfg = cfg;
+  `DV_CHECK_RANDOMIZE_FATAL(main_program[hart])
+  main_program[hart].gen_instr(.is_main_program(1), .no_branch(cfg.no_branch_jump));
+  // Setup jump instruction among main program and sub programs
+  gen_callstack(main_program[hart], sub_program[hart], sub_program_name,
+                cfg.num_of_sub_program);
+  `uvm_info(`gfn, "Generating callstack...done", UVM_LOW)
+  main_program[hart].post_process_instr();
+  `uvm_info(`gfn, "Post-processing main program...done", UVM_LOW)
+  main_program[hart].generate_instr_stream();
+  `uvm_info(`gfn, "Generating main program instruction stream...done", UVM_LOW)
+  instr_stream = {instr_stream, main_program[hart].instr_string_list};
+  // If PMP is supported, need to jump from end of main program to test_done section at the end
+  // of main_program, as the test_done will have moved to the beginning of the program
+  instr_stream = {instr_stream,
+                  $sformatf("%sla x%0d, test_done", indent, cfg.scratch_reg),
+                  $sformatf("%sjalr x0, x%0d, 0", indent, cfg.scratch_reg)
+                 };
+  // Test done section
+  // If PMP isn't supported, generate this in the normal location
+  if (hart == 0 & !riscv_instr_pkg::support_pmp) begin
+    gen_test_done();
+  end
+  // Shuffle the sub programs and insert to the instruction stream
+  insert_sub_program(sub_program[hart], instr_stream);
+  `uvm_info(`gfn, "Inserting sub-programs...done", UVM_LOW)
+  `uvm_info(`gfn, "Main/sub program generation...done", UVM_LOW)
+  // Program end
+  gen_program_end(hart);
+  if (!cfg.bare_program_mode) begin
+    // Generate debug rom section
+    if (riscv_instr_pkg::support_debug_mode) begin
+      gen_debug_rom(hart);
+    end
+  end
+  gen_section({hart_prefix(hart), "instr_end"}, {"nop"});
+end
+for (int hart = 0; hart < cfg.num_of_harts; hart++) begin
+  // Starting point of data section
+  gen_data_page_begin(hart);
+  if(!cfg.no_data_page) begin
+    // User data section
+    gen_data_page(hart);
+    // AMO memory region
+    if ((hart == 0) && (RV32A inside {supported_isa})) begin
+      gen_data_page(hart, .amo(1));
+    end
+  end
+  // Stack section
+  gen_stack_section(hart);
+  if (!cfg.bare_program_mode) begin
+    // Generate kernel program/data/stack section
+    gen_kernel_sections(hart);
+  end
+  // Page table
+  if (!cfg.bare_program_mode) begin
+    gen_page_table_section(hart);
+  end
+end
+```
+
