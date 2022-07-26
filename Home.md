@@ -142,11 +142,13 @@ for(int i = 0; i < cfg.num_of_tests; i++) begin
 end
 ```
 This run_phase() takes the *cfg* object, and uses it to do a few things.
-  * First, the function `riscv_instr::create_instr_list(cfg)` is called, which takes a list of all the RISCV instructions the generator knows about, and filters out all of those which don't meet the `cfg` specified. It then creates lists of the valid instructions `riscv_instr::instr_category, riscv_instr::instr_group, riscv_instr::instr_names`. 
-  * We then create an `asm_gen` object, which represents the assembly of the random instructions we're about to generate. We call the method `get_directed_instr_stream()` followed by `apply_directoed_instr()`, which populates the list of instructions we can randomly choose from with some further-constrained directed streams of instructions.
+  * First, the function `riscv_instr::create_instr_list(cfg)` is called, which takes a list of all the RISCV instructions the generator knows about, and filters out all of those which don't meet the `cfg` specified. It then creates lists of the valid instructions `riscv_instr::instr_category, riscv_instr::instr_group, riscv_instr::instr_names`.
+  * We then create an `asm_gen` object, which represents the assembly of the random instructions we're about to generate. We call the method `get_directed_instr_stream()` followed by `apply_directed_instr()`, which populates the list of instructions we can randomly choose from with some further-constrained directed streams of instructions.
   * Finally we call `asm_gen.gen_program()`, which actually does what it says, now that we are setup.
 
-
+#### asm_gen.gen_program()
+<details>
+  <summary>Click to show..</summary>
 
 ``` verilog
 // google_riscv-dv/src/riscv_asm_program_gen.sv
@@ -254,3 +256,4 @@ for (int hart = 0; hart < cfg.num_of_harts; hart++) begin
 end
 ```
 
+</details>
