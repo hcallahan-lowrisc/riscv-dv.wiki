@@ -144,16 +144,16 @@ end
 This run_phase() takes the *cfg* object, and uses it to do a few things.
   * First, the function `riscv_instr::create_instr_list(cfg)` is called, which takes a list of all the RISCV instructions the generator knows about, and filters out all of those which don't meet the `cfg` specified. It then creates lists of the valid instructions `riscv_instr::instr_category, riscv_instr::instr_group, riscv_instr::instr_names`.
       These instruction lists are used to generate streams of instructions by calling down a tree, such as:
-      * riscv_asm_program_gen::gen_program()
-          * *main_program[hart].gen_instr()*
-          * *sub_program[i].gen_instr()*
-      * riscv_instr_sequence::gen_instr()
+      * `riscv_asm_program_gen::gen_program()`
+          * *`main_program[hart].gen_instr()`*
+          * *`sub_program[i].gen_instr()`*
+      * `riscv_instr_sequence::gen_instr()`
            Create stream, add stack push/pull (preamble/prologue) streams if subprogram
-      * riscv_instr_stream::gen_instr()
+      * `riscv_instr_stream::gen_instr()`
            Create stream of required length (loop), disallow branch as last insn of stream.
-      * riscv_instr_stream::randomize_instr()
+      * `riscv_instr_stream::randomize_instr()`
            Add possibility of ebreak in debug mode, exclude SP-relative insns if SP excluded, randomize GPR selection by operands
-      * riscv_instr::get_rand_instr()
+      * `riscv_instr::get_rand_instr()`
            Get a single random instruction object, subject to the constraints of the fields setup in riscv_instr::create_instr_list(), and any additional constrains passed as include/exclude arguments to the function.
       * ...to create a stream of [riscv_instr] objects.
   * We then create an `asm_gen` object, which represents the assembly of the random instructions we're about to generate. We call the method `get_directed_instr_stream()` followed by `apply_directed_instr()`, which populates the list of instructions we can randomly choose from with some further-constrained directed streams of instructions.
