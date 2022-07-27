@@ -1,6 +1,14 @@
 My own notes/thoughts about what is going on in riscv-dv.
 
 
+### Questions to Document
+* How does the directed_instruction_streams work?
+* Where exactly does the randomization take place per insn/stream/class?
+* Whats up with almost all src files being `include`'d at the bottom of riscv_instr_pkg.sv?
+    * This is how almost every src file has access to scoped attributes of other files
+    * Including the instruction files in this way is how macros get called to register the instructions.
+    *
+
 ***
 ## Run-time Configuration Options
 (Adapted from [here](https://htmlpreview.github.io/?https://github.com/google/riscv-dv/blob/master/docs/build/singlehtml/index.html#document-configuration))
@@ -154,7 +162,7 @@ This run_phase() takes the *cfg* object, and uses it to do a few things.
       * `riscv_instr_stream::randomize_instr()`
            Add possibility of ebreak in debug mode, exclude SP-relative insns if SP excluded, randomize GPR selection by operands
       * `riscv_instr::get_rand_instr()`
-           Get a single random instruction object, subject to the constraints of the fields setup in riscv_instr::create_instr_list(), and any additional constrains passed as include/exclude arguments to the function.
+           Get a single random instruction object, subject to the constraints of the fields setup in riscv_instr::create_instr_list(), and any additional constrains passed as include/exclude arguments to the function. This function is what accesses the valid instruction lists defined above : `riscv_instr::instr_category, riscv_instr::instr_group, riscv_instr::instr_names`.
       * ...to create a stream of [riscv_instr] objects.
   * We then create an `asm_gen` object, which represents the assembly of the random instructions we're about to generate. We call the method `get_directed_instr_stream()` followed by `apply_directed_instr()`, which populates the list of instructions we can randomly choose from with some further-constrained directed streams of instructions.
   * Finally we call `asm_gen.gen_program()`, which actually does what it says, now that we are setup.
@@ -271,4 +279,25 @@ end
 
 </details>
 
-### 
+## Directed Instruction Streams
+
+Within `riscv_instr_base_test::run_phase()`, after creating the asm_gen object with our randomized config, we call the functions `asm_gen.get_directed_instr_stream` followed by `apply_directed_instr()`.
+The function `asm_gen.get_directed_instr_stream()` checks for plusargs specifying directed streams to be used in the test, [as specified here](https://htmlpreview.github.io/?https://github.com/google/riscv-dv/blob/master/docs/build/singlehtml/index.html#document-configuration). For each valid plusarg found, `asm_gen.add_directed_instr_stream()` is called to add them to a class-variable list as `asm_gen.directed_instr_stream_ratio[name] = ratio`.
+Then, `apply_directed_instr()` is a per-test function to add any more directed instruction streams to the asm_gen variable. For example, the test `riscv_rand_instr_test` has directed instr as shown in the following block.
+After this, the directed instructions are configured, and are not generated until `asm_gen.generate_directed_instr_stream()` is called.
+
+### google_riscv-dv/test/riscv_instr_test_lib.sv:31
+``` verilog
+virtual function void apply_directed_instr();
+  // Mix below directed instruction streams with the random instructions
+  asm_gen.add_directed_instr_stream("riscv_load_store_rand_instr_stream", 4);
+  asm_gen.add_directed_instr_stream("riscv_loop_instr", 3);
+  asm_gen.add_directed_instr_stream("riscv_jal_instr", 4);
+  asm_gen.add_directed_instr_stream("riscv_hazard_instr_stream", 4);
+  asm_gen.add_directed_instr_stream("riscv_load_store_hazard_instr_stream", 4);
+  asm_gen.add_directed_instr_stream("riscv_multi_page_load_store_instr_stream", 4);
+  asm_gen.add_directed_instr_stream("riscv_mem_region_stress_test", 4);
+endfunction
+```
+
+#### asm_gen.generate_directed_instr_stream
