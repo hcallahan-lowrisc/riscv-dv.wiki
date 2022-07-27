@@ -122,7 +122,7 @@ cfg = riscv_instr_gen_config::type_id::create("cfg");
 ```
 
 This build_phase() constructs a riscv_instr_gen_config object *cfg*, which contain **most** (but not all) of the configuration knobs and parameters that drive and constrain the RIG. Upon creation (`create("cfg")` above), the uvm_cmdline_processor is used to pick up all the user +plusargs and then populate the class variables.
-As well as the configuration knobs, the *riscv_instr_gen_config* object also contains rand fields which are populated with constraints based upon the plusarg-set variables. When `randomize_cfg()` is called in *run_phase()* below, we randomize the entire object to take a set of values, constrained to our +plusarg and riscv_core_setting.sv requirements.
+As well as the configuration knobs, the *riscv_instr_gen_config* object also contains rand fields which are populated with constraints based upon the plusarg-set variables. For each test, when `randomize_cfg()` is called in *run_phase()* below, we randomize the entire object to take a set of values, constrained to our +plusarg and riscv_core_setting.sv requirements.
 
 ### riscv_instr_base_test::run_phase()
 ```verilog
@@ -143,6 +143,19 @@ end
 ```
 This run_phase() takes the *cfg* object, and uses it to do a few things.
   * First, the function `riscv_instr::create_instr_list(cfg)` is called, which takes a list of all the RISCV instructions the generator knows about, and filters out all of those which don't meet the `cfg` specified. It then creates lists of the valid instructions `riscv_instr::instr_category, riscv_instr::instr_group, riscv_instr::instr_names`.
+      These instruction lists are used to generate streams of instructions by calling down a tree, such as:
+      * riscv_asm_program_gen::gen_program()
+          * *main_program[hart].gen_instr()*
+          * *sub_program[i].gen_instr()*
+      * riscv_instr_sequence::gen_instr()
+           Create stream, add stack push/pull (preamble/prologue) streams if subprogram
+      * riscv_instr_stream::gen_instr()
+           Create stream of required length (loop), disallow branch as last insn of stream.
+      * riscv_instr_stream::randomize_instr()
+           Add possibility of ebreak in debug mode, exclude SP-relative insns if SP excluded, randomize GPR selection by operands
+      * riscv_instr::get_rand_instr()
+           Get a single random instruction object, subject to the constraints of the fields setup in riscv_instr::create_instr_list(), and any additional constrains passed as include/exclude arguments to the function.
+      * ...to create a stream of [riscv_instr] objects.
   * We then create an `asm_gen` object, which represents the assembly of the random instructions we're about to generate. We call the method `get_directed_instr_stream()` followed by `apply_directed_instr()`, which populates the list of instructions we can randomly choose from with some further-constrained directed streams of instructions.
   * Finally we call `asm_gen.gen_program()`, which actually does what it says, now that we are setup.
 
@@ -257,3 +270,5 @@ end
 ```
 
 </details>
+
+### 
