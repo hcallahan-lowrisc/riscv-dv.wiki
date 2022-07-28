@@ -1,6 +1,27 @@
 My own notes/thoughts about what is going on in riscv-dv.
 
 
+<!-- markdown-toc start - Don't edit this section. Run M-x markdown-toc-refresh-toc -->
+**Table of Contents**
+
+- [Questions to Document](#questions-to-document)
+- [Run-time Configuration Options](#run-time-configuration-options)
+- [Class Reference / General Program Flow](#class-reference--general-program-flow)
+    - [Building the RIG](#building-the-rig)
+    - [Running the RIG](#running-the-rig)
+    - [riscv_instr_base_test::build_phase()](#riscv_instr_base_testbuild_phase)
+    - [riscv_instr_base_test::run_phase()](#riscv_instr_base_testrun_phase)
+        - [asm_gen.gen_program()](#asm_gengen_program)
+- [Directed Instruction Streams](#directed-instruction-streams)
+    - [google_riscv-dv/test/riscv_instr_test_lib.sv:31](#google_riscv-dvtestriscv_instr_test_libsv31)
+        - [asm_gen.generate_directed_instr_stream](#asm_gengenerate_directed_instr_stream)
+        - [riscv_asm_program_gen.sv](#riscv_asm_program_gensv)
+        - [riscv_instr_sequence.sv](#riscv_instr_sequencesv)
+        - [riscv_instr_stream.sv](#riscv_instr_streamsv)
+
+<!-- markdown-toc end -->
+
+
 ### Questions to Document
 * How does the directed_instruction_streams work?
 * Where exactly does the randomization take place per insn/stream/class?
@@ -301,3 +322,103 @@ endfunction
 ```
 
 #### asm_gen.generate_directed_instr_stream
+
+
+
+
+
+#### riscv_asm_program_gen.sv
+``` verilog
+//-----------------------------------------------------------------------------------------
+// RISC-V assembly program generator
+//
+// This is the main class to generate a complete RISC-V program, including the init routine,
+// instruction section, data section, stack section, page table, interrupt and exception
+// handling etc. Check gen_program() function to see how the program is generated.
+//-----------------------------------------------------------------------------------------
+class riscv_asm_program_gen extends uvm_object;
+
+   riscv_instr_gen_config              cfg;
+   riscv_data_page_gen                 data_page_gen;
+   // User mode programs
+   riscv_instr_sequence                main_program[NUM_HARTS];
+   riscv_instr_sequence                sub_program[NUM_HARTS][];
+   riscv_asm_program_gen               debug_rom;
+   // Kernel programs
+   // These programs are called in the interrupt/exception handling routine based on the privileged
+   // mode settings. For example, when the interrupt/exception is delegated to S-mode, if both SUM
+   // and MPRV equal 1, kernel program can fetch/load/store from U-mode pages,
+   // umode_program is designed for this purpose. There can be other cases that
+   // instruction can only be fetched from S-mode pages but load/store can access U-mode pages, or
+   // everything needs to be in S-mode pages.
+   riscv_instr_sequence                umode_program;
+   riscv_instr_sequence                smode_program;
+   riscv_instr_sequence                smode_lsu_program;
+   riscv_instr_stream                  directed_instr[];
+   string                              instr_stream[$];
+   riscv_callstack_gen                 callstack_gen;
+   riscv_privileged_common_seq         privil_seq;
+   // Directed instruction ratio, occurance per 1000 instructions
+   int unsigned                        directed_instr_stream_ratio[string];
+   riscv_page_table_list#(SATP_MODE)   page_table_list;
+   int                                 hart;
+```
+
+#### riscv_instr_sequence.sv
+``` verilog
+//-----------------------------------------------------------------------------------------
+// RISC-V instruction sequence
+//
+// This class is used to generate a single instruction sequence for a RISC-V assembly program.
+// It's used by riscv_asm_program_gen to generate the main program and all sub-programs. The
+// flow is explained below:
+// For main program:
+// - Generate instruction sequence body.
+// - Post-process the load/store/branch instructions.
+// - Insert the jump instructions to its sub-programs (done by riscv_asm_program_gen).
+// For sub program:
+// - Generate the stack push instructions which are executed when entering this program.
+// - Generate instruction sequence body.
+// - Generate the stack pop instructions which are executed before exiting this program.
+// - Post-process the load/store/branch instructions.
+// - Insert the jump instructions to its sub-programs (done by riscv_asm_program_gen).
+// - Generate a return instruction at the end of the program.
+//-----------------------------------------------------------------------------------------
+class riscv_instr_sequence extends uvm_sequence;
+
+  int unsigned             instr_cnt;            // Instruction count of this sequence
+  riscv_push_stack_instr   instr_stack_enter;    // Stack push instructions for sub-programs
+  riscv_pop_stack_instr    instr_stack_exit;     // Stack pop instructions for sub-programs
+  riscv_rand_instr_stream  instr_stream;         // Main instruction streams
+  bit                      is_main_program;      // Type of this sequence (main or sub program)
+  bit                      is_debug_program;     // Indicates whether sequence is debug program
+  string                   label_name;           // Label of the sequence (program name)
+  riscv_instr_gen_config   cfg;                  // Configuration class handle
+  string                   instr_string_list[$]; // Save the instruction list in string format
+  int                      program_stack_len;    // Stack space allocated for this program
+  riscv_instr_stream       directed_instr[];     // List of all directed instruction stream
+  riscv_illegal_instr      illegal_instr;        // Illegal instruction generator
+  int                      illegal_instr_pct;    // Percentage of illegal instruction
+  int                      hint_instr_pct;       // Percentage of HINT instruction
+```
+
+#### riscv_instr_stream.sv
+``` verilog
+// Base class for RISC-V instruction stream
+// A instruction stream here is a queue of RISC-V basic instructions.
+// This class also provides some functions to manipulate the instruction stream, such as:
+// - inserting a new instruction
+// - mix two instruction streams
+class riscv_instr_stream extends uvm_object;
+
+  riscv_instr           instr_list[$];
+  int unsigned          instr_cnt;
+  string                label = "";
+  // User can specify a small group of available registers to generate various hazard condition
+  rand riscv_reg_t      avail_regs[];
+  // Some additional reserved registers that should not be used as rd register
+  // by this instruction stream
+  riscv_reg_t           reserved_rd[];
+  int                   hart;
+```
+
