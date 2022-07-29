@@ -31,13 +31,11 @@ Not official, checked or even correct.
 * Whats up with almost all src files being `include`'d at the bottom of riscv_instr_pkg.sv?
     * This is how almost every src file has access to scoped attributes of other files
     * Including the instruction files in this way is how macros get called to register the instructions.
-    *
 * How does `+instr_cnt` work?
     * The `+instr_cnt` plusarg only controls the length of the \<main\> section, or the \<main\> section + all \<subprogram\> sections if enabled.
     * If directed_instr_streams are added, this is **on-top** of the `+instr_cnt` limit, so the length of the final program can be much longer.
 * Definition of an atomic instruction stream in RISCV-DV:  
   > A sequence of instructions which must be executed in-order. // src/riscv_instr_sequence.sv:124  
-
   If `riscv_instr.atomic = 1'b0`, this **does not** mean the instruction is from the RVA "Standard Extension for Atomic Instructions". It means that the marked instruction is part of a sequence of instructions that must be executed atomically, ie. in the original order of the series. It is a marker to stop later post-processing steps from breaking this requirement, eg. by inserting illegal instructions.
 * Why does the current implementation only try to randomly insert RVC.HINT instructions? RVI.HINTs are also in the spec...
 * Where is riscv_instr.imm_str used?
