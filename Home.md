@@ -7,6 +7,8 @@ My own notes/thoughts about what is going on in riscv-dv.
 - [Questions to Document](#questions-to-document)
 - [Run-time Configuration Options](#run-time-configuration-options)
 - [Class Reference / General Program Flow](#class-reference--general-program-flow)
+    - [convert2asm() - 'Making the final stringified-statements'](#convert2asm---making-the-final-stringified-statements)
+- [Making the randomized streams of riscv_instr objects](#making-the-randomized-streams-of-riscv_instr-objects)
 - [Top-Down Program Flow](#top-down-program-flow)
     - [Building the RIG](#building-the-rig)
     - [Running the RIG](#running-the-rig)
@@ -30,6 +32,9 @@ My own notes/thoughts about what is going on in riscv-dv.
     * This is how almost every src file has access to scoped attributes of other files
     * Including the instruction files in this way is how macros get called to register the instructions.
     *
+* How does `+instr_cnt` work?
+    * The `+instr_cnt` plusarg only controls the length of the \<main\> section, or the \<main\> section + all \<subprogram\> sections if enabled.
+    * If directed_instr_streams are added, this is **on-top** of the `+instr_cnt` limit, so the length of the final program can be much longer.
 
 ***
 ## Run-time Configuration Options
@@ -101,7 +106,7 @@ There are two main `riscv_instr_sequence` objects instantiated per `riscv_asm_pr
 // riscv_asm_program_gen.sv
    riscv_instr_sequence                main_program[NUM_HARTS];
    riscv_instr_sequence                sub_program[NUM_HARTS][];
-   // Kernel programs (optional)
+// (optional kernel programs)
    riscv_instr_sequence                umode_program;
    riscv_instr_sequence                smode_program;
    riscv_instr_sequence                smode_lsu_program;
@@ -122,7 +127,9 @@ And each `riscv_instr_stream` object contains a queue of `riscv_instr` objects.
    riscv_instr           instr_list[$];
 ```
 
-Fundamentally, the program generation consists of creating, configuring and constraining the uvm_objects as described, then calling 2asm() functions that construct the finalized assembly language statements. Each line is pushed into a queue of strings, as shown in the code block below.
+### convert2asm() - 'Making the final stringified-statements'
+
+Fundamentally, the program generation consists of creating, configuring and constraining the uvm_objects as described, then calling `2asm()` functions that construct the finalized assembly language statements. Each line is pushed into a queue of strings, which can be at different intermediate levels, as shown in the code block below.
 ``` verilog
 // riscv_asm_program_gen.sv
    string                   instr_stream[$];       // Queue of str
@@ -131,6 +138,38 @@ Fundamentally, the program generation consists of creating, configuring and cons
 // riscv_instr_stream.sv
    riscv_instr              instr_list[$];         // Queue of riscv_instr
 ```
+
+    Inside riscv_instr_sequence.sv, the method `generate_instr_stream()` is responsible for turning the now-randomized main `instr_stream` object into lines of assembly language, and pushing them into the `instr_string_list[$]` queue. It iterates through the queue of `riscv_instr` objects, converting each one to a valid assembly statement, then pushes them into the queue of strings `instr_string_list`.
+``` verilog
+// google_riscv-dv/src/riscv_instr_sequence.sv:260
+  virtual function void generate_instr_stream(bit no_label = 1'b0);
+    // ...
+    str = {prefix, instr_stream.instr_list[i].convert2asm()};
+    instr_string_list.push_back(str);
+  end
+```
+
+> N.B. riscv_instr_sequence::instr_stream[riscv_rand_instr_stream] is not the same as riscv_asm_program_gen::instr_stream[list[str]]. The overloaded terminology in RISCV-DV is IMO one of the most confusing things...
+
+To populate the top-level `riscv_asm_program_gen.instr_stream[$]` queue of strings, we copy the queue items from each of the child riscv_sequence_item `instr_string_list[$]` fields. This happens in a few different locations within `riscv_asm_program_gen.sv`...
+``` verilog
+// google_riscv-dv/src/riscv_asm_program_gen.sv:118 - gen_program();
+    `uvm_info(`gfn, "Generating main program instruction stream...done", UVM_LOW)
+    instr_stream = {instr_stream, main_program[hart].instr_string_list};
+// google_riscv-dv/src/riscv_asm_program_gen.sv:232 - gen_kernel_program()
+    seq.generate_instr_stream();
+    instr_stream = {instr_stream, seq.instr_string_list};
+// google_riscv-dv/src/riscv_asm_program_gen.sv:306 - insert_sub_program()
+    foreach(sub_program[i]) begin
+      sub_program[i].post_process_instr();
+      sub_program[i].generate_instr_stream();
+      instr_stream = {instr_stream, sub_program[i].instr_string_list}; // list -> stream for clarity
+    end
+```
+
+
+## Making the randomized streams of riscv_instr objects
+
 
 
 
@@ -147,20 +186,26 @@ main_program[hart].generate_instr_stream();
 instr_stream = {instr_stream, main_program[hart].instr_string_list};
 ```
 Working backwards....
+
 * `instr_stream = {instr_stream, main_program[hart].instr_string_list}` pushes the finalized list of assembly from main_program onto the top-level assembly object.
+
 * `main_program[hart].generate_instr_stream()`..
-The fn riscv_instr_sequence::generate_instr_stream() comment reads : `// Convert the instruction stream to the string format.`. After we have generated a randomized riscv_instr_sequence object, its member riscv_instr_sequence.instr_stream contains the randomized stream of instruction objects for this sequence. We loop over them, calling (`instr_stream.instr_list[i].convert2asm()`) and adding any prefix labels to the line if it is needed.
+The fn `riscv_instr_sequence::generate_instr_stream()` comment reads : "// Convert the instruction stream to the string format". After we have generated a randomized riscv_instr_sequence object, its member riscv_instr_sequence.instr_stream contains the randomized stream of instruction objects for this sequence. We loop over them, calling (`instr_stream.instr_list[i].convert2asm()`) and adding any prefix labels to the line if it is needed. ..
+([See above...](#convert2asm---making-the-final-stringified-statements))
+
 * `main_program[hart].post_process_instr()`..
-We first call :
+The first part of this function is :
 ``` verilog
-// google_riscv-dv/src/riscv_instr_sequence.sv:139
+// google_riscv-dv/src/riscv_instr_sequence.sv:139 - post_process_instr()
+
 // Insert directed instructions, it's randomly mixed with the random instruction stream.
 foreach (directed_instr[i]) begin
   instr_stream.insert_instr_stream(directed_instr[i].instr_list);
 end
 ```
-The riscv_instr_sequence object has a field `riscv_instr_stream directed_instr[]` of riscv_instr_stream objects, and each stream object has a queue `riscv_instr instr_list[$]` of riscv_instr objects. The `insert_instr_stream()` function merges the stream's queue of instructions into the queue passed as an argument, which in this case is the top-level stream instr_stream[]. If called without the argument `idx`, the `insert_instr_stream()` function will randomly select an index within the the destination `isntr_list[$]` to insert the new queue of instruction.
+The `riscv_instr_sequence` object has a field `riscv_instr_stream directed_instr[]` of riscv_instr_stream objects, and each stream object has a queue `riscv_instr instr_list[$]` of riscv_instr objects. The `insert_instr_stream()` function merges the stream's queue of instructions into the queue passed as an argument, which in this case is the top-level stream instr_stream[]. If called without the argument `idx`, the `insert_instr_stream()` function will randomly select an index within the the destination `isntr_list[$]` to insert the new queue of instruction.
 Therefore, this call inserts all the queues of riscv_instr objects from the directed_instr[] streams at random locations into the sequence's `instr_stream.instr_list[$]` queue, growing the length of the overall queue to be the sum of all objects.
+
 
 
 

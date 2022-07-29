@@ -30,16 +30,8 @@ class riscv_asm_program_gen extends uvm_object;
   virtual function void gen_program();
   virtual function void gen_kernel_sections(int hart);
   virtual function void gen_kernel_program(int hart, riscv_instr_sequence seq);
-  virtual function void gen_sub_program(int hart,
-                                        ref riscv_instr_sequence sub_program[],
-                                        ref string sub_program_name[$],
-                                        input int num_sub_program,
-                                        bit is_debug = 1'b0,
-                                        string prefix = "sub");
-  virtual function void gen_callstack(riscv_instr_sequence main_program,
-                                      ref riscv_instr_sequence sub_program[],
-                                      ref string sub_program_name[$],
-                                      input int num_sub_program);
+  virtual function void gen_sub_program(...);
+  virtual function void gen_callstack(...);
   virtual function void insert_sub_program(ref riscv_instr_sequence sub_program[],
   virtual function void gen_program_header();
   virtual function void gen_program_end(int hart);
@@ -68,28 +60,12 @@ class riscv_asm_program_gen extends uvm_object;
   virtual function void setup_custom_csrs(int hart);
   virtual function void init_custom_csr(ref string instr[$]);
   virtual function void gen_delegation(int hart);
-  virtual function void gen_delegation_instr(int hart,
-                                             privileged_reg_t edeleg,
-                                             privileged_reg_t ideleg,
-                                             bit edeleg_enable[exception_cause_t],
-                                             bit ideleg_enable[interrupt_cause_t]);
+  virtual function void gen_delegation_instr(...);
   virtual function void trap_vector_init(int hart);
   virtual function void gen_all_trap_handler(int hart);
   virtual function void gen_trap_handlers(int hart);
-  virtual function void gen_trap_handler_section(int hart,
-                                                 string mode,
-                                                 privileged_reg_t cause, privileged_reg_t tvec,
-                                                 privileged_reg_t tval, privileged_reg_t epc,
-                                                 privileged_reg_t scratch, privileged_reg_t status,
-                                                 privileged_reg_t ie, privileged_reg_t ip);
-  virtual function void gen_interrupt_vector_table(int              hart,
-                                                   string           mode,
-                                                   privileged_reg_t status,
-                                                   privileged_reg_t cause,
-                                                   privileged_reg_t ie,
-                                                   privileged_reg_t ip,
-                                                   privileged_reg_t scratch,
-                                                   ref string       instr[$]);
+  virtual function void gen_trap_handler_section(...);
+  virtual function void gen_interrupt_vector_table(...);
   virtual function void gen_ecall_handler(int hart);
   virtual function void gen_ebreak_handler(int hart);
   virtual function void gen_illegal_instr_handler(int hart);
@@ -107,12 +83,7 @@ class riscv_asm_program_gen extends uvm_object;
           function void gen_signature_handshake(ref string instr[$],
   virtual function void add_directed_instr_stream(string name, int unsigned ratio);
   virtual function void get_directed_instr_stream();
-  virtual function void generate_directed_instr_stream(input int hart,
-                                                       input string label,
-                                                       input int unsigned original_instr_cnt,
-                                                       input int unsigned min_insert_cnt = 0,
-                                                       input bit kernel_mode = 0,
-                                                       output riscv_instr_stream instr_stream[]);
+  virtual function void generate_directed_instr_stream(...);
   virtual function void gen_debug_rom(int hart);
   virtual function void randomize_vec_gpr_and_csr();
 
