@@ -205,7 +205,7 @@ Working backwards....
     instr_stream.insert_instr_stream(directed_instr[i].instr_list);
   end
   ```
-  The `riscv_instr_sequence` object has a field `riscv_instr_stream directed_instr[]` of riscv_instr_stream objects, and each stream object has a queue `riscv_instr instr_list[$]` of riscv_instr objects. The `riscv_instr_stream::insert_instr_stream()` function inserts the argument `new_instr[]`'s array of instructions into the stream object's queue, which in this case is the top-level stream `riscv_instr_sequence.instr_stream`. If called without the argument `idx`, the `insert_instr_stream()` function will randomly select an index within the the destination `isntr_list[$]` to insert the new queue of instruction.  
+  The `riscv_instr_sequence` object has an array field `riscv_instr_stream directed_instr[]`, and each element `stream` object has a queue `riscv_instr instr_list[$]` of riscv_instr objects. The `riscv_instr_stream::insert_instr_stream()` function inserts the argument `new_instr[]`'s array of instructions into the stream object's queue, which in this case is the top-level stream `riscv_instr_sequence.instr_stream`. If called without the argument `idx`, the `insert_instr_stream()` function will randomly select an index within the the destination `isntr_list[$]` to insert the new queue of instruction.  
   Therefore, this call inserts the in-order stream of `riscv_instr` objects from each element of `directed_instr[]` at random locations into the sequence's `instr_stream.instr_list[$]` queue, growing the length of the overall queue to be the sum of all objects. The original queue of instructions in `riscv_instr_sequence.instr_stream.instr_list[$]` is now split up by various, shorter, directed queues of instructions.  
 
     Next in `main_program[hart].post_process_instr()`, we loop over all instructions and give them an index `idx`, while also inserting illegal or HINT instructions according to the percentages specificed.  
@@ -229,7 +229,16 @@ Working backwards....
     virtual function void gen_instr(bit is_main_program, bit no_branch = 1'b0);
   ```
   The `instr_stream.gen_instr()` is called in a loop, and within it each time `instr_stream::randomize_instr()` is called, which actually randomly selects the instruction, then performs the randomization of its fields.  
-  First, `riscv_instr::get_rand_instr()` is called to get a valid instruction within the `cfg` and other constraints. Next, `riscv_instr_stream::randomize_gpr()` is called, which (unlike what it's name would suggest), randomizes any GPR's in the instruction (rd, rs1, rs2) and also randomizes the csr and immediate of the instruction if they are present. (The call to `DV_CHECK_RANDOMIZE_WITH_FATAL` randomizes the object subject to both the class constraints AND the inline constraints.)
+  First, `riscv_instr::get_rand_instr()` is called to get a valid instruction within the `cfg` and other constraints. Next, `riscv_instr_stream::randomize_gpr()` is called, which (unlike what it's name would suggest), randomizes any GPR's in the instruction (rd, rs1, rs2) and **ALSO** randomizes the csr and immediate of the instruction if they are present. (The call to `DV_CHECK_RANDOMIZE_WITH_FATAL` randomizes the object subject to both the class constraints AND the inline constraints.)
+
+* 3\) `DV_CHECK_RANDOMIZE_FATAL(main_program[hart])`  
+  This randomizes all objects within the `riscv_instr_sequence` object `main_program`. (Note that this step does not actually create any randomized instructions. The directed_instr streams were randomized as part of step 2) (Within `riscv_asm_program_gen::generate_directed_instr_stream()`) and the main randomized instruction stream is generated randomly one instruction at a time as part of 4) ). 
+  
+* 2\) `generate_directed_instr_stream()`  
+  This fn creates a new riscv_instr_stream for each registered directed instruction streams (either plusargs, or for this test), and randomizes them to create the queue of `riscv_instr` objects that satisfy the contrainsts. Directed instruction streams are randomized differently to the larger pool of randomized instructions within a test, the reason why is explained above in 4).
+  INSERT DESCRIPTION OF HOW THE RATIOS WORK HERE!!!!
+  
+* 1\) This just creates a sequence object, nothing to interesting about it.
 
 
 ## Top-Down Program Flow
