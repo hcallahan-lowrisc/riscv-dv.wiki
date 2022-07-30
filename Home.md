@@ -9,6 +9,7 @@ Not official, checked or even correct.
 - [Class Reference / General Program Flow](#class-reference--general-program-flow)
     - [convert2asm() - 'Making the final stringified-statements'](#convert2asm---making-the-final-stringified-statements)
     - [Constructing the randomized streams of riscv_instr objects](#constructing-the-randomized-streams-of-riscv_instr-objects)
+    - [Final Instruction Counts](#final-instruction-counts)
 - [Top-Down Program Flow](#top-down-program-flow)
     - [Building the RIG](#building-the-rig)
     - [Running the RIG](#running-the-rig)
@@ -154,7 +155,7 @@ Inside riscv_instr_sequence.sv, the method `generate_instr_stream()` is responsi
   end
 ```
 
-> N.B. riscv_instr_sequence::instr_stream[riscv_rand_instr_stream] is not the same as riscv_asm_program_gen::instr_stream[list[str]]. The overloaded terminology in RISCV-DV is IMO one of the most confusing things...
+> N.B. `riscv_instr_sequence::instr_stream`[riscv_rand_instr_stream] is not the same as `riscv_asm_program_gen::instr_stream`[list[str]]. The overloaded terminology in RISCV-DV is IMO one of the most confusing things...
 
 To populate the top-level `riscv_asm_program_gen.instr_stream[$]` queue of strings, we copy the queue items from each of the child riscv_sequence_item `instr_string_list[$]` fields. This happens in a few different locations within `riscv_asm_program_gen.sv`...
 ``` verilog
@@ -229,16 +230,23 @@ Working backwards....
     virtual function void gen_instr(bit is_main_program, bit no_branch = 1'b0);
   ```
   The `instr_stream.gen_instr()` is called in a loop, and within it each time `instr_stream::randomize_instr()` is called, which actually randomly selects the instruction, then performs the randomization of its fields.  
-  First, `riscv_instr::get_rand_instr()` is called to get a valid instruction within the `cfg` and other constraints. Next, `riscv_instr_stream::randomize_gpr()` is called, which (unlike what it's name would suggest), randomizes any GPR's in the instruction (rd, rs1, rs2) and **ALSO** randomizes the csr and immediate of the instruction if they are present. (The call to `DV_CHECK_RANDOMIZE_WITH_FATAL` randomizes the object subject to both the class constraints AND the inline constraints.)
+  First, `riscv_instr::get_rand_instr()` is called to get a valid instruction within the `cfg` and other constraints. Next, `riscv_instr_stream::randomize_gpr()` is called, which (unlike what it's name would suggest), randomizes any GPR's in the instruction (rd, rs1, rs2) and **ALSO** randomizes the csr and immediate of the instruction if they are present. (The call to `DV_CHECK_RANDOMIZE_WITH_FATAL` randomizes *ALL* rand/randc fields of the object subject to both the class constraints AND the inline constraints.)
 
 * 3\) `DV_CHECK_RANDOMIZE_FATAL(main_program[hart])`  
   This randomizes all objects within the `riscv_instr_sequence` object `main_program`. (Note that this step does not actually create any randomized instructions. The directed_instr streams were randomized as part of step 2) (Within `riscv_asm_program_gen::generate_directed_instr_stream()`) and the main randomized instruction stream is generated randomly one instruction at a time as part of 4) ). 
   
 * 2\) `generate_directed_instr_stream()`  
-  This fn creates a new riscv_instr_stream for each registered directed instruction streams (either plusargs, or for this test), and randomizes them to create the queue of `riscv_instr` objects that satisfy the contrainsts. Directed instruction streams are randomized differently to the larger pool of randomized instructions within a test, the reason why is explained above in 4).
+  This fn creates a new riscv_instr_stream for each registered directed instruction streams (either plusargs, or for this test), and randomizes them to create the queue of `riscv_instr` objects that satisfy the contrainsts. Directed instruction streams are randomized differently to the larger pool of randomized instructions within a test, the reason why is explained above in 4).  
   INSERT DESCRIPTION OF HOW THE RATIOS WORK HERE!!!!
   
 * 1\) This just creates a sequence object, nothing to interesting about it.
+
+### Final Instruction Counts
+
+The +plusargs used to specify the program length are really only a minimum bound on the final length. The main randomized stream for a particular sequence object is populated with instructions using the `instr_cnt` field of the sequence , e.g. `main_program[hart].gen_instr()`. However, after this has occured, many other steps may stil add new instructions to the stream. Such as...
+* riscv_asm_program_gen::gen_callstack()
+* riscv_asm_program_gen::post_process_instr() [// Each directed instr stream adds more instructions](#asm_gengenerate_directed_instr_stream)  
+This same principle occurs for all subprograms too, so the final assembly can be significantly longer than the cnt specified.
 
 
 ## Top-Down Program Flow
@@ -490,8 +498,136 @@ endfunction
 
 #### asm_gen.generate_directed_instr_stream
 
+The `riscv_instr_gen_config` object has the following control-knobs for controlling instruction count.
+``` verilog
+  int stack_len = 5000;
+  int kernel_stack_len = 4000;
+  int kernel_program_instr_cnt = 400;
+  int instr_cnt = 200;
+```
+.. as well as the following options controlling directed instruction stream ratios and frequency..
 
+``` verilog
+  bit                    no_directed_instr;
+  int                    illegal_instr_ratio;
+  int                    hint_instr_ratio;
+  rand int               single_step_iterations;
+  int                    max_directed_instr_stream_seq = 20;
+```
+And while specifying directed_instr_streams as plusargs to the test, we also have a ratio knob to control them...
 
+``` verilog
+// Extract from riscv-dv documentation
+
+//+directed_instr_n=instr_sequence_name,frequency(number of insertions per 1000 instructions)
++directed_instr_5=riscv_multi_page_load_store_instr_stream,4
+
+// An alternative command line options for directed instruction stream
++stream_name_0=riscv_multi_page_load_store_instr_stream
++stream_freq_0=4
+```
+
+The logic for how many directed_instruction streams is confusing.
+If within `testlist.yaml` the following +plusargs were specified...
+``` verilog
++instr_cnt=10000
++num_of_sub_program=5
++directed_instr_0=riscv_load_store_rand_instr_stream,40
+```
+Firstly this turns into 6 seperate programs (1 main + 5 sub), each of which independently has the directed_streams added to.
+The +instr_cnt is used when randomizing the total length of the 6 programs, but then the 40/1000 pct of the directed stream is calculated against each individual program. Eg.
+``` bash
+UVM_INFO test/riscv_instr_base_test.sv(106) @ 0: uvm_test_top [uvm_test_top] riscv_instr_gen_config is randomized:
+---------------------------------------------------------------------------
+Name                               Type                    Size  Value
+---------------------------------------------------------------------------
+cfg                                riscv_instr_gen_config  -     @4309
+  main_program_instr_cnt           integral                32    'd4949       // 4949 * (40/1000) = 197
+  sub_program_instr_cnt            sa(integral)            5     -
+    [0]                            integral                32    'd75         //   75 * (40/1000) =   3
+    [1]                            integral                32    'd131        //  131 * (40/1000) =   5
+    [2]                            integral                32    'd443        //  443 * (40/1000) =  17
+    [3]                            integral                32    'd496        //  496 * (40/1000) =  19
+    [4]                            integral                32    'd3906       // 3906 * (40/1000) = 156
+                                                                 ------                             ---
+                                                                 d10000                             397
+```
+This result actually represents the fact that 397 seperately-randomized directed instruction streams are going to be inserted across all 6 programs.
+If within `testlist.yaml` the following +plusargs were specified...
+``` verilog
++instr_cnt=10000
++num_of_sub_program=5
++directed_instr_0=riscv_load_store_rand_instr_stream,40
++directed_instr_1=riscv_load_store_hazard_instr_stream,40
++directed_instr_2=riscv_multi_page_load_store_instr_stream,40
++directed_instr_3=riscv_load_store_rand_addr_instr_stream,40
+```
+Then across the 6 programs ...
+``` bash
+UVM_INFO test/riscv_instr_base_test.sv(106) @ 0: uvm_test_top [uvm_test_top] riscv_instr_gen_config is randomized:
+
+---------------------------------------------------------------------------
+Name                               Type                    Size  Value
+---------------------------------------------------------------------------
+cfg                                riscv_instr_gen_config  -     @4309
+  main_program_instr_cnt           integral                32    'd4949       // 4949 * (40/1000) = 197 * 4 =  788
+  sub_program_instr_cnt            sa(integral)            5     -
+    [0]                            integral                32    'd75         //   75 * (40/1000) =   3 * 4 =   12
+    [1]                            integral                32    'd131        //  131 * (40/1000) =   5 * 4 =   20
+    [2]                            integral                32    'd443        //  443 * (40/1000) =  17 * 4 =   68
+    [3]                            integral                32    'd496        //  496 * (40/1000) =  19 * 4 =   76
+    [4]                            integral                32    'd3906       // 3906 * (40/1000) = 156 * 4 =  624
+                                                                 ------                             ---       ----
+                                                                 d10000                             397       1588
+```
+We can now see that the total number of independently-randomized directed instruction streams inserted would be 1588.  
+Depending on the length each stream is randomized to, this can easily balloon the final combined program size to be much larger than the +instr_cnt would originally indicate.
+
+Eg. the directed instruction classes in the example each randomize to a stream of the following lengths...
+``` verilog
+// google_riscv-dv/src/riscv_load_store_instr_lib.sv:257
+class riscv_load_store_rand_instr_stream extends riscv_load_store_base_instr_stream;
+  constraint legal_c {
+    num_load_store inside {[10:30]};
+    num_mixed_instr inside {[10:30]};
+  }
+// Avg 20 load/store instr + 20 random mixed-in instr == 40
+// * 397 == 15880
+
+// google_riscv-dv/src/riscv_load_store_instr_lib.sv:291
+class riscv_load_store_hazard_instr_stream extends riscv_load_store_base_instr_stream;
+  constraint legal_c {
+    num_load_store inside {[10:20]};
+    num_mixed_instr inside {[1:7]};
+  }
+// Avg 15 load/store instr + 4 mixed-in instr == 19
+// * 397 == 7542
+
+// google_riscv-dv/src/riscv_load_store_instr_lib.sv:341
+class riscv_multi_page_load_store_instr_stream extends riscv_mem_access_stream;
+
+  constraint reasonable_c {
+    num_of_instr_stream inside {[2:8]};
+  }
+
+  foreach(stream[i]) begin
+    stream[i].min_instr_cnt = 5;
+    stream[i].max_instr_cnt = 10;
+// Avg 5 stream, with 7 instr per stream == 35
+// * 397 == 13895
+
+// google_riscv-dv/src/riscv_load_store_instr_lib.sv:428
+class riscv_load_store_rand_addr_instr_stream extends riscv_load_store_base_instr_stream;
+
+  constraint legal_c {
+    num_load_store inside {[5:10]};
+    num_mixed_instr inside {[5:10]};
+  }
+// Avg 7 load/store instr + 7 mixed-in instr = 14 instr
+// * 397 == 5558
+```
+Therefore, a total of (15880 + 7542 + 13895 + 5558) == 42875 instructions are added.
++10000 instr_cnt == 52875 (on average, each stream is randomized so this is the mean.)
 
 
 #### riscv_asm_program_gen.sv
