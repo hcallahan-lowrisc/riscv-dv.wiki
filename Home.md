@@ -58,7 +58,7 @@ Option | Default | Description
 +set_mstatus_tw                  | 0 | Enable WFI to be treated as illegal instruction
 +no_dret                         | 1 | Disable dret instruction
 +no_branch_jump                  | 0 | Disable branch/jump instruction
-+no_csr_instr                    | 0 | Disable CSR instruction
++no_csr_instr                    | 0 | Disable any CSR instructions from being randomly generated. This works by preventing `instr_category[CSR]` from being added to the basic instruction pool that all randomized isntr streams pull from in `riscv_rand_instr_stream::randomize_instr()`. This does not affect directed instruction streams, and csr instructions are still generated for all initialization code and handlers.
 +enable_illegal_csr_instruction  | 0 | Enable illegal CSR instructions
 +enable_access_invalid_csr_level | 0 | Enable accesses to higher privileged CSRs
 +enable_dummy_csr_write          | 0 | Enable some dummy CSR writes in setup routine
@@ -629,6 +629,37 @@ class riscv_load_store_rand_addr_instr_stream extends riscv_load_store_base_inst
 Therefore, a total of (15880 + 7542 + 13895 + 5558) == 42875 instructions are added.
 +10000 instr_cnt == 52875 (on average, each stream is randomized so this is the mean.)
 
+### classref
+
+* riscv_instr_stream
+    * riscv_rand_instr_stream
+        * riscv_loop_instr
+        * riscv_directed_instr_stream
+            * riscv_mem_access_stream
+                * riscv_load_store_base_instr_stream
+                    * riscv_single_load_store_instr_stream 
+                    * riscv_load_store_stress_instr_stream
+                        * riscv_load_store_shared_mem_stream 
+                    * riscv_load_store_rand_instr_stream 
+                    * riscv_hazard_instr_stream
+                    * riscv_load_store_hazard_instr_stream
+                    * riscv_load_store_rand_addr_instr_stream
+                * riscv_vector_load_store_instr_stream
+                    * riscv_vector_amo_instr_stream
+                * riscv_amo_base_instr_stream
+                    * riscv_lr_sc_instr_stream
+                    * riscv_amo_instr_stream
+                    * 
+            * riscv_multi_page_load_store_instr_stream
+                * riscv_mem_region_stress_test 
+            * riscv_jump_instr
+        * riscv_jal_instr
+        * riscv_push_stack_instr
+        * riscv_pop_stack_instr
+        * riscv_int_numeric_corner_stream
+        * 
+
+## Main Class Variables / Classref 
 
 #### riscv_asm_program_gen.sv
 ``` verilog
