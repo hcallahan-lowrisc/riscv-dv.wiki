@@ -79,9 +79,7 @@ Option | Default | Description
 +enable_ebreak_in_debug_rom      | 0 | Generate ebreak instructions inside debug ROM
 +set_dcsr_ebreak                 | 0 | Randomly enable dcsr.ebreak(m/s/u)
 +enable_debug_single_step        | 0 | Enable debug single stepping functionality
-+randomize_csr                   | 0 | Fully randomize main CSRs (xSTATUS, xIE)
----                              |---| ---
-+randomize_csr                   | 0 | Fully randomize main CSRs (xSTATUS, xIE**
++randomize_csr                   | 0 | Fully randomize the main CSRs (xSTATUS, xIE) during the startup initialization routine `riscv_privileged_common_seq::enter_privileged_mode()`. This only sets the startup values of these registers, they are freely changed after this.
 
 
 ***
