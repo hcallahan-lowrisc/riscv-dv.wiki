@@ -78,8 +78,9 @@ Option | Default | Description
 +num_debug_sub_program           | 0 | Number of debug sub-programs in test
 +enable_ebreak_in_debug_rom      | 0 | Generate ebreak instructions inside debug ROM
 +set_dcsr_ebreak                 | 0 | Randomly enable dcsr.ebreak(m/s/u)
-+enable_debug_single_step        | 0 | Enable debug single stepping functionality
++enable_debug_single_step        | 0 | Enable debug single stepping functionality. If +gen_debug_section=1, this plusarg inserts a small assembly snippet near the start of the debug_rom, which ensures that DCSR.step is set to 1 for the next [10:50] dret instructions. Therefore, whenever the hart enters debug mode we will single-step over the next [10:50] instructions.
 +randomize_csr                   | 0 | Fully randomize the main CSRs (xSTATUS, xIE) during the startup initialization routine `riscv_privileged_common_seq::enter_privileged_mode()`. This only sets the startup values of these registers, they are freely changed after this.
++bare_program_mode               | 0 | Generate a bare program without any init/exit/error handling/page table routines. The generated program can be integrated with a larger program. Note that the bare mode program is not expected to run in standalone mode
 
 
 ***
