@@ -6,6 +6,7 @@ Not official, checked or even correct.
 
 - [Questions to Document](#questions-to-document)
 - [Run-time Configuration Options](#run-time-configuration-options)
+- [riscv_instr parameters](#riscv_instr-parameters)
 - [Class Reference / General Program Flow](#class-reference--general-program-flow)
     - [convert2asm() - 'Making the final stringified-statements'](#convert2asm---making-the-final-stringified-statements)
     - [Constructing the randomized streams of riscv_instr objects](#constructing-the-randomized-streams-of-riscv_instr-objects)
@@ -19,9 +20,11 @@ Not official, checked or even correct.
 - [Directed Instruction Streams](#directed-instruction-streams)
     - [google_riscv-dv/test/riscv_instr_test_lib.sv:31](#google_riscv-dvtestriscv_instr_test_libsv31)
         - [asm_gen.generate_directed_instr_stream](#asm_gengenerate_directed_instr_stream)
-        - [riscv_asm_program_gen.sv](#riscv_asm_program_gensv)
-        - [riscv_instr_sequence.sv](#riscv_instr_sequencesv)
-        - [riscv_instr_stream.sv](#riscv_instr_streamsv)
+    - [classref](#classref)
+- [Main Class Variables / Classref](#main-class-variables--classref)
+    - [-](#-)
+    - [riscv_instr_sequence.sv](#riscv_instr_sequencesv)
+    - [riscv_instr_stream.sv](#riscv_instr_streamsv)
 
 <!-- markdown-toc end -->
 
@@ -35,8 +38,8 @@ Not official, checked or even correct.
 * How does `+instr_cnt` work?
     * The `+instr_cnt` plusarg only controls the length of the \<main\> section, or the \<main\> section + all \<subprogram\> sections if enabled.
     * If directed_instr_streams are added, this is **on-top** of the `+instr_cnt` limit, so the length of the final program can be much longer.
-* Definition of an atomic instruction stream in RISCV-DV:  
-  > A sequence of instructions which must be executed in-order. // src/riscv_instr_sequence.sv:124  
+* Definition of an atomic instruction stream in RISCV-DV:
+  > A sequence of instructions which must be executed in-order. // src/riscv_instr_sequence.sv:124
   If `riscv_instr.atomic = 1'b0`, this **does not** mean the instruction is from the RVA "Standard Extension for Atomic Instructions". It means that the marked instruction is part of a sequence of instructions that must be executed atomically, ie. in the original order of the series. It is a marker to stop later post-processing steps from breaking this requirement, eg. by inserting illegal instructions.
 * Why does the current implementation only try to randomly insert RVC.HINT instructions? RVI.HINTs are also in the spec...
 * Where is riscv_instr.imm_str used?
@@ -82,6 +85,138 @@ Option | Default | Description
 +randomize_csr                   | 0 | Fully randomize the main CSRs (xSTATUS, xIE) during the startup initialization routine `riscv_privileged_common_seq::enter_privileged_mode()`. This only sets the startup values of these registers, they are freely changed after this.
 +bare_program_mode               | 0 | Generate a bare program without any init/exit/error handling/page table routines. The generated program can be integrated with a larger program. Note that the bare mode program is not expected to run in standalone mode
 
+***
+## riscv_instr parameters
+(Annotated from `src/isa/riscv_instr.sv`)
+
+``` verilog
+class riscv_instr extends uvm_object;
+
+  // Static-Variables are populated before any instructions are generated, as a way to
+  // parameterize the test to only the set of instructions that are valid.
+  ////STATIC////
+
+  // instr_registry[] is populated by the static method 'riscv_instr::register()', which
+  // is called as part of a macro '`define INSTR_BODY()' run when each instruction file is
+  // `include'd at the end of riscv_instr_pkg.sv
+  // Holds a list of all instructions we know about.
+  static bit                 instr_registry[riscv_instr_name_t];
+
+  // Takes the instr_registry[] list and filters out any instructions that don't match
+  // the `riscv_instr_gen_config cfg` object specified for the current test.
+  // E.g. filter to match ISA extensions, XLEN,
+  // Holds a list of all instructions that are valid to be randomly selected for the
+  // configuration of this test.
+  static riscv_instr_name_t  instr_names[$];
+
+  // Use the following groups to help filter in/out instructions by additional metrics, such
+  // as test-specific groups, categories, etc.
+  // Categorized instruction lists
+  static riscv_instr_name_t  instr_group[riscv_instr_group_t][$];
+  static riscv_instr_name_t  instr_category[riscv_instr_category_t][$];
+  static riscv_instr_name_t  basic_instr[$];
+  static riscv_instr         instr_template[riscv_instr_name_t];
+  ////STATIC////
+
+  // Copy a handle to the test-level config object (see riscv_instr_stream::randomize_instr()::L252)
+  riscv_instr_gen_config     m_cfg;
+
+  // These attributes are populated when the instruction is registered by the macros
+  // in 'riscv_defines.svh'. They can be used as additional metadata for filtering and matching
+  // against the instruction when generating the test.
+  // Instruction attributes
+  riscv_instr_group_t        group;      // (RV32I, RV128C, RV32FC, etc.)
+  riscv_instr_format_t       format;     // (J_FORMAT, S_FORMAT, CIW_FORMAT, etc.)
+  riscv_instr_category_t     category;   // (LOAD, SHIFT, BRANCH, SYSTEM, CHANGELEVEL, etc.)
+  riscv_instr_name_t         instr_name; // (LUI, JAL, ORI, CSRRS, CRC32_D, etc.)
+  imm_t                      imm_type;   // (IMM, UIMM, NZUIMM etc.)
+  bit [4:0]                  imm_len;    // (5,6,7,8,11,12,20 etc.)
+
+  // Operands
+  rand bit [11:0]            csr;
+  rand riscv_reg_t           rs2;
+  rand riscv_reg_t           rs1;
+  rand riscv_reg_t           rd;
+  rand bit [31:0]            imm;
+
+  // Helper fields
+  ////HELPER////
+  // Used when sign-extending the immediate (see riscv_instr::extend_imm())
+  bit [31:0]                 imm_mask = 32'hFFFF_FFFF;
+  // UNUSED
+  bit                        is_branch_target;
+  // Mark the instr that it has a label, so construct the prefix to contain the label string
+  // Works in tandem with 'string label;'.
+  bit                        has_label = 1'b1;
+  // Instruction label for the line of assembly. Ie. as a jump target.
+  // Works in tandem with 'bit has_label;'
+  string                     label;
+  // The definition of an atomic instruction stream here is a sequence of instructions which
+  // must be executed in-order.
+  // Mark all instructions in a stream as instr.atomic = 1'b1 to define it as atomic.
+  bit                        atomic = 0;
+  // This variable is used within 'riscv_instr_sequence::post_randomize()' when assigning
+  // branch-targets. At this point, if any branch instructions do not have a target, the
+  // code there assigns a branch target to guarantee forward-progress.
+  bit                        branch_assigned;
+  // UNUSED
+  bit                        process_load_store = 1'b1;
+  // Compressed instructions set this true. Used, for example, to ensure the PC remains on a
+  // valid instuction-boundary when inserting new instructions into a stream.
+  bit                        is_compressed;
+  // Marks instruction as illegal. Currently UNUSED.
+  // I think that the fn riscv_instr_sequence::insert_illegal_hint_instr() was intended to use
+  // this marker, but currently it does not.
+  bit                        is_illegal_instr;
+  // Currently UNUSED. Same as above.
+  bit                        is_hint_instr;
+  // UNUSED
+  bit                        is_floating_point;
+  // Stores the immediate of the instruction as a string. Integer values are first converted
+  // to strings in riscv_instr::update_imm_str().
+  // Used for instructions where the immediate may be a label/symbol. eg. a branch target.
+  // Also useful for 'la' pseudoinstruction.
+  // function void   update_imm_str -> imm_str = $sformatf("%0d", $signed(imm));
+  // function string get_imm()      -> return imm_str;
+  string                     imm_str;
+  // Comment to print at the end of the assembly line
+  string                     comment;
+  bit                        is_local_numeric_label;
+  // Used to order a sequnce of instructions. Can be used as a UUID.
+  int                        idx = -1;
+  bit                        has_rs1 = 1'b1;
+  bit                        has_rs2 = 1'b1;
+  bit                        has_rd = 1'b1;
+  bit                        has_imm = 1'b1;
+  ////HELPER////
+
+  `uvm_object_utils(riscv_instr)
+  `uvm_object_new
+
+  static  function bit         register(riscv_instr_name_t instr_name);
+  static  function void        create_instr_list(riscv_instr_gen_config cfg);
+  virtual function bit         is_supported(riscv_instr_gen_config cfg);
+  static  function riscv_instr create_instr(riscv_instr_name_t instr_name);
+  static  function void        build_basic_instruction_list(riscv_instr_gen_config cfg);
+  static  function riscv_instr get_rand_instr(riscv_instr instr_h = null,
+  static  function riscv_instr get_load_store_instr(riscv_instr_name_t load_store_instr[$] = {});
+  static  function riscv_instr get_instr(riscv_instr_name_t name);
+  virtual function void        set_rand_mode();
+          function void        pre_randomize();
+  virtual function void        set_imm_len();
+  virtual function void        extend_imm();
+          function void        post_randomize();
+  virtual function string      convert2asm(string prefix = "");
+          function bit [6:0]   get_opcode();
+  virtual function bit [2:0]   get_func3();
+          function bit [6:0]   get_func7();
+  virtual function string      convert2bin(string prefix = "");
+  virtual function string      get_instr_name();
+          function bit [2:0]   get_c_gpr(riscv_reg_t gpr);
+  virtual function string      get_imm();
+  virtual function void        clear_unused_label();
+  virtual function void        update_imm_str();
+```
 
 ***
 
